@@ -1,0 +1,58 @@
+@base = http://localhost:8092
+@token = PASTE_TOKEN_HERE
+
+### Регистрация
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{
+  "username": "student1",
+  "password": "Student123!"
+}
+
+### Вход
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "username": "student1",
+  "password": "Student123!"
+}
+
+### Без токена
+GET {{base}}/tasks
+
+### Список
+GET {{base}}/tasks
+Authorization: Bearer {{token}}
+
+### Создать
+POST {{base}}/tasks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Подготовить защиту",
+  "description": "Пример для проверки владельца"
+}
+
+### Получить по ID
+GET {{base}}/tasks/1
+Authorization: Bearer {{token}}
+
+### Изменить по ID
+PUT {{base}}/tasks/1
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "status": "completed"
+}
+
+### Статистика администратора
+GET {{base}}/admin/statistics
+Authorization: Bearer {{token}}
+
+### Удалить по ID
+DELETE {{base}}/tasks/1
+Authorization: Bearer {{token}}

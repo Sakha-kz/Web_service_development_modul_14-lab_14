@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Защищённые задачи</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f7;color:#173142;font:15px/1.5 system-ui,sans-serif}header{background:#142b42;color:white;border-bottom:4px solid #48bca9;padding:24px max(18px,calc((100vw - 1120px)/2))}h1{margin:4px 0}h2{font-size:19px;margin:0 0 14px}header small{color:#adccd8}main{max-width:1160px;margin:auto;padding:18px}.card{background:white;border:1px solid #d6e2e9;border-radius:13px;padding:18px;margin-bottom:16px;min-width:0}.row,.tools{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.row{justify-content:space-between}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.stack{display:grid;gap:10px}.stack label{display:grid;gap:4px}.tools label{display:grid;gap:3px}input,textarea,select,button{font:inherit;border:1px solid #a6bbca;border-radius:8px;padding:9px;background:white;color:inherit;max-width:100%}button{cursor:pointer}button:hover{background:#e5f4ef}button[type=submit]{background:#00776a;color:white;border-color:#00776a}button:disabled{opacity:.55;cursor:wait}textarea{width:100%;min-height:115px;font-family:Consolas,monospace}.muted{color:#4c6679}.error{color:#a01e40}.badge{background:#e2f2ee;border-radius:20px;padding:6px 11px}.mono,pre{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}pre{background:#152e44;color:#d6f4ef;padding:14px;border-radius:8px;white-space:pre-wrap;max-height:380px;overflow:auto}.table{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid #dbe7ed;max-width:360px;overflow-wrap:anywhere}th{background:#edf4f7}.inline{display:flex;align-items:center;gap:8px}@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header><small>CSE5032 · Модуль 14</small><h1>Защищённые задачи</h1></header>
+<main>
+<section class="card"><div class="row"><h2>Учётная запись</h2><span class="badge" id="identity">Гость</span></div>
+<form id="auth" class="tools"><label>Логин<input name="username" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button type="submit" value="login">Войти</button><button type="submit" value="register">Зарегистрировать User</button><button type="button" id="logout">Выйти</button></form>
+<p id="accountHelp" class="muted">Зарегистрируй обычного пользователя. Администратор создаётся служебной командой из README.</p></section>
+<div class="grid">
+<section class="card"><h2>Запрос к API</h2><form id="requestForm" class="stack">
+<label>Действие<select id="action"></select></label><label>Путь<input id="path" required></label>
+<label>Тело JSON<textarea id="body" spellcheck="false"></textarea></label>
+<div class="inline"><label><input id="anonymous" type="checkbox"> Отправить без токена</label></div>
+<button type="submit" id="send">Отправить</button></form></section>
+<section class="card"><h2>Ответ сервера</h2><p id="status" class="mono" role="status">Ожидание запроса</p><pre id="response">—</pre><p class="muted">Токен скрыт в панели и хранится в памяти вкладки до выхода или обновления.</p></section>
+</div>
+<section class="card"><div class="row"><h2>Записи текущей учётной записи</h2><button type="button" id="reload">Обновить список</button></div><p id="count" role="status">Войдите для просмотра</p><div id="results" class="table"></div></section>
+</main>
+<script>
+'use strict';
+const config = {"base":"/tasks","actions":[["Список","GET","/tasks"],["Создать","POST","/tasks",{"title":"Подготовить защиту","description":"Пример для проверки владельца"}],["Получить по ID","GET","/tasks/1"],["Изменить по ID","PUT","/tasks/1",{"status":"completed"}],["Статистика администратора","GET","/admin/statistics"],["Удалить по ID","DELETE","/tasks/1"]],"statistics":true};
+const byId = id => document.getElementById(id);
+let token = '';
+let busy = false;
+const status = byId('status');
+
+function showStatus(text, error = false) {
+    status.textContent = text;
+    status.className = error ? 'mono error' : 'mono';
+}
+function render(items) {
+    const target = byId('results');
+    target.replaceChildren();
+    byId('count').textContent = items.length ? 'Записей: ' + items.length : 'Записей нет';
+    if (!items.length) return;
+    const table = document.createElement('table');
+    const keys = Object.keys(items[0]);
+    const header = table.createTHead().insertRow();
+    for (const key of keys) {
+        const th = document.createElement('th');
+        th.scope = 'col';
+        th.textContent = key;
+        header.append(th);
+    }
+    const body = table.createTBody();
+    for (const item of items) {
+        const row = body.insertRow();
+        for (const key of keys) row.insertCell().textContent = item[key] ?? '—';
+    }
+    target.append(table);
+}
+
+async function request(method, path, body, accessToken = '') {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (accessToken) headers.Authorization = 'Bearer ' + accessToken;
+    const res = await fetch(path, {method, headers, body});
+    const raw = await res.text();
+    const data = raw && res.headers.get('Content-Type')?.includes('application/json') ? JSON.parse(raw) : raw;
+    return {res, data};
+}
+async function traced(method, path, body, accessToken) {
+    showStatus(method + ' ' + path + ' · отправка');
+    byId('response').textContent = '—';
+    const result = await request(method, path, body, accessToken);
+    showStatus(method + ' ' + path + ' → ' + result.res.status + ' ' + result.res.statusText, !result.res.ok);
+    const value = result.data?.access_token ? {...result.data, access_token:'[скрыт]'} : result.data;
+    byId('response').textContent = !value ? 'Без тела ответа' : typeof value === 'string' ? value : JSON.stringify(value,null,2);
+    return result;
+}
+async function run(work) {
+    if (busy) return;
+    busy = true;
+    const buttons = [...document.querySelectorAll('button')];
+    buttons.forEach(button => button.disabled = true);
+    try { await work(); }
+    catch(error) { showStatus(status.textContent + ' · ' + error.message,true); }
+    finally {
+        busy = false;
+        buttons.forEach(button => button.disabled = false);
+    }
+}
+async function refresh() {
+    const {res, data} = await request('GET',config.base,undefined,token);
+    if (res.ok) render(data);
+    else {
+        byId('results').replaceChildren();
+        byId('count').textContent = 'Список недоступен (' + res.status + ')';
+    }
+}
+function clearIdentity() {
+    token = '';
+    byId('identity').textContent = 'Гость';
+    byId('results').replaceChildren();
+    byId('count').textContent = 'Войдите для просмотра';
+}
+byId('logout').onclick = () => {
+    clearIdentity();
+    byId('auth').elements.password.value = '';
+    byId('response').textContent = '—';
+    showStatus('Вы вышли из учётной записи');
+};
+byId('auth').onsubmit = event => {
+    event.preventDefault();
+    const fields = new FormData(event.target);
+    const kind = event.submitter?.value || 'login';
+    const body = JSON.stringify({username:fields.get('username'),password:fields.get('password')});
+    event.target.elements.password.value = '';
+    run(async () => {
+        if (kind === 'login') clearIdentity();
+        const {res,data} = await traced('POST','/auth/'+kind,body);
+        if (kind === 'login' && res.ok) {
+            token = data.access_token;
+            byId('identity').textContent = data.user.username + ' · ' + data.user.role;
+            await refresh();
+        }
+    });
+};
+byId('reload').onclick = () => run(async () => {
+    const result = await traced('GET',config.base,undefined,token);
+    if (result.res.ok) render(result.data);
+});
+function selected() { return config.actions[Number(byId('action').value)]; }
+function fill() {
+    const [,method,path,input] = selected();
+    byId('path').value = path;
+    byId('body').disabled = !input;
+    byId('body').value = input ? JSON.stringify(input,null,2) : '';
+    byId('send').textContent = 'Отправить ' + method;
+}
+config.actions.forEach(([label],index) => byId('action').add(new Option(label,index)));
+byId('action').onchange = fill;
+byId('requestForm').onsubmit = event => {
+    event.preventDefault();
+    const [,method,,input] = selected();
+    const path = byId('path').value.trim();
+    const allowed = new RegExp('^' + config.base + '(/[^/\\\\?#]+)?$');
+    if (!(allowed.test(path) || (config.statistics && path === '/admin/statistics'))) {
+        showStatus('Укажите путь этого API',true);
+        return;
+    }
+    let body;
+    if (input) {
+        body = byId('body').value;
+        try { JSON.parse(body); }
+        catch { showStatus('Исправьте синтаксис JSON',true);return; }
+    }
+    if (method === 'DELETE' && !confirm('Удалить запись по адресу ' + path + '?')) return;
+    run(async () => {
+        const access = byId('anonymous').checked ? '' : token;
+        const {res,data} = await traced(method,path,body,access);
+        if (!res.ok) return;
+        if (Array.isArray(data)) render(data);
+        if (method !== 'GET') await refresh();
+    });
+};
+fill();
+</script></body></html>
